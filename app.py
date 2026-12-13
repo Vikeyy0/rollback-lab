@@ -1,10 +1,10 @@
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-VERSION = "v1"
+VERSION = "v2"
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        self.send_response(200)
+        self.send_response(500)
         self.end_headers()
         self.wfile.write(f"{VERSION} OK".encode())
 
