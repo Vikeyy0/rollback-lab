@@ -1,30 +1,52 @@
 #!/bin/bash
-set -e
+set -eu
 
-mkdir -p build
+name=rollback-lab-app
+image=$1
 
-git show "refs/tags/$1:app.py" > build/new.py
-python3 -m py_compile build/new.py
-echo "Сборка $1 успешна"
+health() {
+    for i in {1..30}; do
+        status=$(docker inspect -f '{{.State.Health.Status}}' "$name") || return 1
+        echo "Health check: $status"
 
-mv build/new.py build/app.py
+        case "$status" in
+            healthy) return 0 ;;
+            unhealthy) return 1 ;;
+        esac
 
-if python3 build/app.py; then
-    cp build/app.py build/good.py
-    echo "Релиз $1 успешен"
+        sleep 1
+    done
+    return 1
+}
+
+run_app() {
+    docker run -d --name "$name" \
+        -p 127.0.0.1:8081:8080 "$1"
+}
+
+previous=""
+
+if docker container inspect "$name" >/dev/null 2>&1; then
+    health || exit 1
+    previous=$(docker inspect -f '{{.Image}}' "$name")
+    docker rm -f "$name"
+fi
+
+if run_app "$image" && health; then
+    echo "DEPLOY SUCCESS"
     exit 0
 fi
 
-echo "Ошибка запуска версии $1"
+echo "DEPLOY FAILED"
+docker rm -f "$name" || true
 
-if [ -f build/good.py ]; then
-    echo "Автоматический откат"
-    cp build/good.py build/app.py
-    python3 build/app.py
-    echo "Откат выполнен"
-else
-    rm -f build/app.py
-    echo "Нет рабочей версии для отката"
+if [ -n "$previous" ]; then
+    echo "START ROLLBACK"
+    if run_app "$previous" && health; then
+        echo "ROLLBACK SUCCESS"
+    else
+        echo "ROLLBACK FAILED"
+    fi
 fi
 
 exit 1
